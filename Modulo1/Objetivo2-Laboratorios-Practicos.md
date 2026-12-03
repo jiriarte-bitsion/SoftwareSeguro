@@ -73,7 +73,7 @@ El oro de Pedro supera los 5000 requeridos y el laboratorio entrega el código d
 
 ---
 
-## 2. Aldeas Inseguras V2 ⏳ Misma técnica, a mayor escala
+## 2. Aldeas Inseguras V2 🔄 En progreso (misma técnica, a mayor escala)
 
 ### Objetivo
 Pedro necesita **34.000 de oro, 38.000 de plata y 56.000 de bronce**.
@@ -131,7 +131,31 @@ for uuid in $(cat victimas.txt); do
 done
 ```
 
-> **Pendiente:** ejecutar el ataque y registrar el código de desafío de V2 → `____________`.
+### Ejecución y progreso
+
+Se recolectaron los **44 UUIDs** de las aldeas desde el `<select>` con la consola de DevTools y se cargaron como *Simple list* en el Intruder (ataque **Sniper** sobre `id_jugador_origen`). El UUID propio de Pedro (`bdbcc9b006186e87657912bbb0411a37`, visible en el campo oculto `id_jugador_origen`) no aparece en esa lista, así que no hubo que excluirlo.
+
+Primera corrida con `tipo_recurso = plata` y `txt_cantidad` alto: las **44 peticiones devolvieron `200 OK`**.
+
+![Resultados del ataque Intruder: 44 peticiones, todas 200 OK](images/aldeas-v2-01-intruder.png)
+
+Resultado en la aldea de Pedro: la **plata quedó drenada de todas las aldeas vecinas** (columna *Plata* en 0) y Pedro pasó a **84.834 de plata**, superando los 38.000 pedidos. El oro (4.390) y el bronce (4.463) siguen casi en el valor inicial.
+
+![Estado de la aldea de Pedro tras drenar la plata; la columna Plata de las aldeas vecinas quedó en 0](images/aldeas-v2-02-progreso.webp)
+
+**Recursos conseguidos hasta ahora:**
+
+| Recurso | Objetivo | Pedro | Estado |
+|---|---|---|---|
+| 🥇 Oro | 34.000 | 4.390 | ⏳ pendiente |
+| 🥈 Plata | 38.000 | 84.834 | ✅ logrado |
+| 🥉 Bronce | 56.000 | 4.463 | ⏳ pendiente |
+
+Esto confirma que el servidor envía `min(cantidad_pedida, saldo_de_la_víctima)`: con un `txt_cantidad` enorme se vacía por completo cada aldea de una sola pasada.
+
+**Siguientes pasos:** repetir el mismo ataque cambiando `tipo_recurso` a `bronce` (sin límite, igual que la plata: un envío grande por aldea alcanza) y luego a `oro`. Con el **oro** hay que considerar la regla de "recibir 1 vez por día": el total acumulado de todas las aldeas supera holgadamente los 34.000, pero si el límite bloquea las transferencias conviene verificar si entra de una o si obliga a repartir en varias corridas.
+
+> **Pendiente:** completar oro y bronce y registrar el código de desafío de V2 → `____________`.
 
 ---
 
@@ -154,7 +178,7 @@ done
 | Laboratorio | Vulnerabilidad | Técnica | Estado |
 |---|---|---|---|
 | Aldeas Inseguras | IDOR en `id_jugador_origen` | DevTools + Burp Repeater | ✅ `4ddbc953186051c75` |
-| Aldeas Inseguras V2 | IDOR (UUID) + parámetro de recurso | Burp Intruder (Sniper/Cluster bomb) | ⏳ Pendiente de ejecución |
+| Aldeas Inseguras V2 | IDOR (UUID) + parámetro de recurso | Burp Intruder (Sniper/Cluster bomb) | 🔄 En progreso (plata ✅, oro/bronce pendientes) |
 | Ventas | A confirmar (prob. IDOR / manipulación de parámetros) | Proxy + Repeater/Intruder | ⏳ Pendiente |
 
 **Aprendizaje transversal:** nunca confiar en identificadores ni datos sensibles (origen, precio, cantidad, rol) que viajan desde el cliente. La autorización se resuelve siempre en el servidor, a partir de la identidad de la sesión y validando la propiedad del recurso.
