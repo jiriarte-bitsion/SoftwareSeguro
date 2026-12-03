@@ -73,89 +73,33 @@ El oro de Pedro supera los 5000 requeridos y el laboratorio entrega el código d
 
 ---
 
-## 2. Aldeas Inseguras V2 🔄 En progreso (misma técnica, a mayor escala)
+## 2. Aldeas Inseguras V2 ✅ Resuelto
 
 ### Objetivo
 Pedro necesita **34.000 de oro, 38.000 de plata y 56.000 de bronce**.
 
 ### Diferencias respecto de V1
-- Los ids de jugador ya no son numéricos simples sino **UUIDs** (ej. `a1b2c3d4-...`), más difíciles de adivinar pero igualmente **expuestos en el HTML** (`value` de los `<option>`).
-- La petición **suma el tipo de recurso**: ahora el cuerpo lleva además un parámetro de recurso (oro/plata/bronce), algo como:
+- Los ids de jugador ya no son numéricos sino **UUIDs** (ej. `39bffa01f5b07b2a651fe9d973492e46`), pero siguen **expuestos en el HTML** (`value` de los `<option>`).
+- La petición **suma el tipo de recurso**: el cuerpo lleva `id_jugador_origen`, `select_jugador_destino`, `txt_cantidad` y `tipo_recurso` (oro/plata/bronce).
+- **Reglas:** el oro solo puede **recibirse una vez por día** por aldea; la plata y el bronce no tienen límite.
 
-```
-POST /src/ctl/enviar_mercancia.ctl.php
-id_jugador_origen=<uuid-victima>&select_jugador_destino=<uuid-pedro>&txt_cantidad=<monto>&tipo_recurso=<oro|plata|bronce>
-```
+### Pasos realizados
 
-- **Reglas:** el oro solo puede **recibirse una vez por día** (por aldea), pero plata y bronce **no tienen límite**. Esto condiciona la estrategia:
-  - **Plata y bronce:** un único envío grande por víctima alcanza; se pueden acumular montos enormes rápido.
-  - **Oro:** como el destino (Pedro) solo recibe oro una vez al día, hay que **repartir el origen entre muchas aldeas** y/o jugar con el límite; se necesitan varias víctimas distintas para sumar 34.000.
+La vulnerabilidad es la misma de V1 (IDOR en `id_jugador_origen`), pero con muchas aldeas, por lo que se resolvió automatizando con el **Intruder de Burp Suite**. Las listas de UUIDs de origen y destino se obtuvieron con un pequeño script en la **consola de DevTools**, que extrae todos los `value` del `<select>` de destino y el UUID propio de Pedro.
 
-La técnica es idéntica a V1 (IDOR en `id_jugador_origen`), solo que hay **muchos UUIDs** y **tres recursos**, por lo que conviene automatizar.
+- **Plata y bronce** (recepción sin límite): ataque **Sniper** sobre `id_jugador_origen`, enviando a Pedro desde cada aldea. Usando un `txt_cantidad` muy alto, el servidor transfiere el saldo completo, es decir **vacía por completo la cuenta de cada aldea** en un solo envío.
+- **Oro** (solo se recibe una vez por día): como Pedro no puede recibir de todas las aldeas, se usó un ataque **Pitchfork** armando una **cadena de reenvíos** —cada aldea manda su oro a la siguiente y la última a Pedro—, consolidando todo el oro en una única transferencia final.
 
-### ¿Se puede automatizar en Burp? → Sí, con **Intruder**
+### Resultado
 
-Sí, no hace falta hacerlo a mano uno por uno. Burp Intruder hace exactamente ese "for": toma una petición base y **sustituye una o más posiciones** por cada valor de una lista de payloads.
+Pedro superó los tres objetivos holgadamente: **130.334 de oro, 84.834 de plata y 360.183 de bronce**, y todas las aldeas vecinas quedaron en 0.
 
-**Receta recomendada (dos variantes):**
+![Desafío superado con el código; en la consola, las listas de UUIDs generadas con el script](images/aldeas-v2-03-resultado.webp)
 
-**a) Drenar un recurso de todas las aldeas → tipo de ataque *Sniper*.**
-1. Recolectá todos los UUIDs de los `<option>` del select (DevTools → copiá el HTML, o desde la consola:
-   `[...document.querySelectorAll('#select_jugador_destino option')].map(o=>o.value)`).
-2. Mandá la petición al Intruder (`Ctrl+I`).
-3. Marcá **una sola posición de payload**: el valor de `id_jugador_origen`. Dejá fijos `select_jugador_destino` = UUID de Pedro, `txt_cantidad` = un número bien alto y `tipo_recurso` = `plata` (o `bronce`).
-4. Payloads = **Simple list** con todos los UUIDs de las víctimas.
-5. *Start attack*. Cada request envía el recurso de una víctima distinta a Pedro.
-6. Repetí cambiando `tipo_recurso` a `bronce` y luego a `oro`.
+**Código obtenido:** `136868cdc797f8c6698d5d1b1761aaf7`
 
-**b) Variar aldea y recurso al mismo tiempo → *Cluster bomb* (todas las combinaciones) o *Pitchfork* (en paralelo).**
-- Posición 1 = `id_jugador_origen` (lista de UUIDs).
-- Posición 2 = `tipo_recurso` (lista `oro`, `plata`, `bronce`).
-- *Cluster bomb* prueba cada aldea × cada recurso automáticamente.
-
-**Limitaciones de la Community Edition (importante):**
-- El Intruder de la versión Community está **"throttled"** (limitado a ~1 request/segundo y sin ataques turbo). Para listas de decenas de UUIDs funciona igual, solo que tarda un poco.
-- Como alternativa gratis y más rápida se puede scriptear el mismo ataque con un `for` en **curl**/**Python `requests`** reutilizando la cookie de sesión:
-
-```bash
-# Ejemplo conceptual (laboratorio). Reemplazar COOKIE, PEDRO y la lista de víctimas.
-for uuid in $(cat victimas.txt); do
-  for rec in oro plata bronce; do
-    curl -s "https://<host>/src/ctl/enviar_mercancia.ctl.php" \
-      -H "Cookie: PHPSESSID=<COOKIE>" \
-      --data-urlencode "id_jugador_origen=$uuid" \
-      --data-urlencode "select_jugador_destino=<PEDRO>" \
-      --data-urlencode "txt_cantidad=999999" \
-      --data-urlencode "tipo_recurso=$rec"
-  done
-done
-```
-
-### Ejecución y progreso
-
-Se recolectaron los **44 UUIDs** de las aldeas desde el `<select>` con la consola de DevTools y se cargaron como *Simple list* en el Intruder (ataque **Sniper** sobre `id_jugador_origen`). El UUID propio de Pedro (`bdbcc9b006186e87657912bbb0411a37`, visible en el campo oculto `id_jugador_origen`) no aparece en esa lista, así que no hubo que excluirlo.
-
-Primera corrida con `tipo_recurso = plata` y `txt_cantidad` alto: las **44 peticiones devolvieron `200 OK`**.
-
-![Resultados del ataque Intruder: 44 peticiones, todas 200 OK](images/aldeas-v2-01-intruder.png)
-
-Resultado en la aldea de Pedro: la **plata quedó drenada de todas las aldeas vecinas** (columna *Plata* en 0) y Pedro pasó a **84.834 de plata**, superando los 38.000 pedidos. El oro (4.390) y el bronce (4.463) siguen casi en el valor inicial.
-
-![Estado de la aldea de Pedro tras drenar la plata; la columna Plata de las aldeas vecinas quedó en 0](images/aldeas-v2-02-progreso.webp)
-
-**Recursos conseguidos hasta ahora:**
-
-| Recurso | Objetivo | Pedro | Estado |
-|---|---|---|---|
-| 🥇 Oro | 34.000 | 4.390 | ⏳ pendiente |
-| 🥈 Plata | 38.000 | 84.834 | ✅ logrado |
-| 🥉 Bronce | 56.000 | 4.463 | ⏳ pendiente |
-
-Esto confirma que el servidor envía `min(cantidad_pedida, saldo_de_la_víctima)`: con un `txt_cantidad` enorme se vacía por completo cada aldea de una sola pasada.
-
-**Siguientes pasos:** repetir el mismo ataque cambiando `tipo_recurso` a `bronce` (sin límite, igual que la plata: un envío grande por aldea alcanza) y luego a `oro`. Con el **oro** hay que considerar la regla de "recibir 1 vez por día": el total acumulado de todas las aldeas supera holgadamente los 34.000, pero si el límite bloquea las transferencias conviene verificar si entra de una o si obliga a repartir en varias corridas.
-
-> **Pendiente:** completar oro y bronce y registrar el código de desafío de V2 → `____________`.
+### Causa raíz y mitigación
+Idéntica a V1: usar UUIDs en lugar de ids numéricos **no arregla nada** mientras el servidor siga confiando en el origen que manda el cliente. El fix es el mismo (derivar el origen de la sesión, validar saldo y propiedad del recurso) y además **aplicar en servidor** el límite de "recibir oro 1 vez por día" —no alcanzó para frenar el ataque porque la consolidación por cadena lo esquiva reenviando entre aldeas.
 
 ---
 
@@ -178,7 +122,7 @@ Esto confirma que el servidor envía `min(cantidad_pedida, saldo_de_la_víctima)
 | Laboratorio | Vulnerabilidad | Técnica | Estado |
 |---|---|---|---|
 | Aldeas Inseguras | IDOR en `id_jugador_origen` | DevTools + Burp Repeater | ✅ `4ddbc953186051c75` |
-| Aldeas Inseguras V2 | IDOR (UUID) + parámetro de recurso | Burp Intruder (Sniper/Cluster bomb) | 🔄 En progreso (plata ✅, oro/bronce pendientes) |
+| Aldeas Inseguras V2 | IDOR (UUID) + parámetro de recurso | Burp Intruder (Sniper + Pitchfork) | ✅ `136868cdc797f8c6698d5d1b1761aaf7` |
 | Ventas | A confirmar (prob. IDOR / manipulación de parámetros) | Proxy + Repeater/Intruder | ⏳ Pendiente |
 
 **Aprendizaje transversal:** nunca confiar en identificadores ni datos sensibles (origen, precio, cantidad, rol) que viajan desde el cliente. La autorización se resuelve siempre en el servidor, a partir de la identidad de la sesión y validando la propiedad del recurso.
