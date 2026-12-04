@@ -103,17 +103,67 @@ Idéntica a V1: usar UUIDs en lugar de ids numéricos **no arregla nada** mientr
 
 ---
 
-## 3. Ventas ⏳ Pendiente
+## 3. Ventas ✅ Resuelto
 
-> Reto aún no resuelto. Se completará con los pasos y el código una vez ejecutado.
->
-> **Hipótesis de trabajo:** por el nombre y el patrón del módulo, es muy probable que sea otra variante de **Broken Access Control / IDOR** (o manipulación de parámetros de precio/cantidad, p. ej. alterar `precio`, `total` o `id_venta` en la petición de compra, o un *mass assignment*). La metodología será la misma:
-> 1. Mapear el formulario/endpoint con DevTools.
-> 2. Interceptar la petición con el Proxy de Burp.
-> 3. Identificar el parámetro controlable que el servidor no valida.
-> 4. Modificarlo con Repeater (o automatizar con Intruder) y verificar el impacto.
+### Objetivo
+Fernando quiere saber **cuántas ventas hizo su competencia**. El código del desafío es el **MD5 de ese número**. Las ventas están en la ruta `/ventas`.
 
-*(Sección a completar.)*
+### Reconocimiento
+- La raíz del sitio arranca con **404 Not Found** (es así a propósito, no está roto).
+- `/ventas` redirige a `/ventas/`, que responde **400 "Bad request"** si no recibe lo que espera.
+- Es una app **Django** (lo delatan sus páginas de error 403/404).
+- Probando nombres de parámetro, el endpoint **solo acepta `id`** (cualquier otro → 400). Según el valor de `id` hay **tres respuestas distintas**:
+  - `404 Not found` → **no existe** venta con ese id.
+  - `403 Forbidden` → la venta **existe**, pero no muestra el detalle.
+  - No aparece ningún `200`: como usuario anónimo, ninguna venta es "propia", así que todas las ajenas dan 403.
+
+### La vulnerabilidad
+Es un **Broken Access Control / IDOR con oráculo por código de estado** (OWASP A01). El control de acceso oculta el *contenido* de cada venta (403), pero el servidor **filtra la existencia** de cada registro respondiendo con un código distinto (403 = existe / 404 = no existe). No hace falta leer las ventas: alcanza con **contar los `id` que existen** (los que devuelven 403), enumerando el parámetro `id`.
+
+### Cómo se contó
+Primero se probó con el **Intruder de Burp Suite** (ataque Sniper sobre `id`), pero en la Community Edition el ataque es **muy lento** por el throttling.
+
+![Ataque con el Intruder de Burp Suite enumerando el parámetro id](images/ventas-01-burp-intruder.png)
+
+Por eso se usó un pequeño script en la **consola de DevTools**, que hace lo mismo (enumerar `id` y contar los 403) pero mucho más rápido gracias a las peticiones en paralelo:
+
+```javascript
+let n = 0, i = 0, ventas = 3000;
+while (i <= ventas) {
+  const b = [];
+  for (let c = 0; c < 40 && i <= ventas; c++, i++) b.push(fetch("/ventas/?id=" + i).then(r => r.status));
+  (await Promise.all(b)).forEach(s => { if (s === 403) n++; });
+}
+console.log("Ventas de la competencia:", n);
+```
+
+Se fue ampliando el rango de `id` hasta que el total **se estabilizó**:
+
+| Rango de ids | Ventas existentes (403) |
+|---|---|
+| 0 – 1000 | 674 |
+| 0 – 2000 | 1249 |
+| 0 – 3000 | **1641** |
+| 0 – 4000 | 1641 |
+
+A partir de 3000 el número **ya no cambia** (sigue en 1641), lo que confirma que no hay ventas registradas más allá de ese punto: **la competencia hizo 1641 ventas**.
+
+![Script en la consola enumerando y contando las ventas existentes](images/ventas-02-script.png)
+
+![Resultado del script: 1641 ventas de la competencia](images/ventas-03-resultado.png)
+
+### Resultado
+El número de ventas de la competencia es **1641**. El código del desafío es el **MD5 de `1641`**.
+
+![Generación del MD5 de 1641](images/ventas-04-md5.png)
+
+**Código obtenido:** `10c272d06794d3e5785d5e7c5356e9ff`
+
+### Causa raíz y mitigación
+| | |
+|---|---|
+| **Causa** | El servidor responde con códigos distintos según el registro exista (403) o no (404). Esa diferencia convierte al endpoint en un oráculo que permite **enumerar y contar** registros ajenos sin verlos (information disclosure). |
+| **Fix** | Responder **404 para todo** lo que el usuario no tiene permitido ver (no distinguir entre "ajeno" e "inexistente"), autorizar por propietario a partir de la sesión, y aplicar **rate limiting** para frenar la enumeración masiva. |
 
 ---
 
@@ -123,6 +173,6 @@ Idéntica a V1: usar UUIDs en lugar de ids numéricos **no arregla nada** mientr
 |---|---|---|---|
 | Aldeas Inseguras | IDOR en `id_jugador_origen` | DevTools + Burp Repeater | ✅ `4ddbc953186051c75` |
 | Aldeas Inseguras V2 | IDOR (UUID) + parámetro de recurso | Burp Intruder (Sniper + Pitchfork) | ✅ `136868cdc797f8c6698d5d1b1761aaf7` |
-| Ventas | A confirmar (prob. IDOR / manipulación de parámetros) | Proxy + Repeater/Intruder | ⏳ Pendiente |
+| Ventas | Broken Access Control / IDOR — oráculo por código de estado (403 vs 404) | Enumeración de `id` (Burp Intruder / script en consola) + MD5 | ✅ `10c272d06794d3e5785d5e7c5356e9ff` |
 
 **Aprendizaje transversal:** nunca confiar en identificadores ni datos sensibles (origen, precio, cantidad, rol) que viajan desde el cliente. La autorización se resuelve siempre en el servidor, a partir de la identidad de la sesión y validando la propiedad del recurso.
